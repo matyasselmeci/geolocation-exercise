@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# pyright: reportUnusedCallResult=false
+
+import csv
+import os
+import sqlite3
+import sys
+import typing as t
+from collections.abc import (
+    Sequence,
+)
+
+if __name__ == "__main__" and __package__ is None:
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
+
+import resources_db
+import sites_table
+
+RESOURCES_FILE = "resources.sqlite"
+SITES_FILE = "sites.sqlite"
+
+
+class Location(t.NamedTuple):
+    glidein_resourcename: str
+    latitude: float
+    longitude: float
+
+
+# fmt: off
+# These locations where neither GLIDEIN_ResourceName nor GLIDEIN_Site matches
+# to a resource in Topology and a human has to do the matching by hand.
+MANUAL_LOCATIONS = {
+    "AGLT2":                   (42.291637,  -83.71831),
+    "BNL-ATLAS":               (40.868386,  -72.878366),
+    "FIU_HPCOSG_CE":           (25.757,     -80.374),
+    "GPGrid":                  (41.85143,   -88.242767),
+    "JetStreamIU":             (39.14351,   -86.523608),
+    "JetStreamTACC":           (30.390170,  -97.726038),
+    "U of U Compute Element":  (40.765929, -111.848786),
+    "UCHICAGO-SLATE":          (41.791219,  -87.601384),
+    "UConn-OSG":               (41.8084,    -72.2495),
+    "USCMS-FNAL-WC1":          (41.841368,  -88.255057),
+    "uprm-cms":                (18.211578,  -67.140884),
+}
+# fmt: on
+
+
+def open_db() -> sqlite3.Connection:
+    """
+    Initialize the in-memory database.  We actually load the tables from two
+    different databases and do joins against them.
+    """
+    conn = sqlite3.connect(":memory:")
+
+    conn.execute("ATTACH DATABASE ? AS res;", (RESOURCES_FILE,))
+    conn.execute("ATTACH DATABASE ? AS st;", (SITES_FILE,))
+
+    return conn
+
+
+def get_locations(conn: sqlite3.Connection) -> list[Location]:
+    """
+    Return GLIDEIN_ResourceName, latitude, and longitude for the locations
+    whose name matches a resource registered in Topology.
+    """
+    rows: list[tuple[str, float, float]] = conn.execute("""
+        SELECT DISTINCT glidein_resourcename, rg.latitude, rg.longitude
+        FROM res.resource AS resource
+        INNER JOIN st.sites_table AS sites_table
+        ON (lower(glidein_resourcename) = lower(resource.name)
+        OR lower(glidein_site) = lower(resource.resourcegroup))
+        INNER JOIN res.resourcegroup AS rg
+        ON resource.resourcegroup = rg.name;
+    """).fetchall()
+    result: list[Location] = []
+    for row in rows:
+        result.append(Location(*row))
+    return result
+
+
+def get_unknowns(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """
+    Return GLIDEIN_ResourceName and GLIDEIN_Site for sites in the table where
+    we cannot find a matching Topology resource.
+    """
+    result = conn.execute("""
+        SELECT sites_table.glidein_resourcename, sites_table.glidein_site
+        FROM st.sites_table AS sites_table
+        LEFT OUTER JOIN res.resource AS resource
+        ON (lower(sites_table.glidein_resourcename) = lower(resource.name)
+        OR lower(sites_table.glidein_site) = lower(resource.resourcegroup))
+        WHERE resource.name IS NULL;
+        """).fetchall()
+    return result
+
+
+def write_locations(locations: list[Location], outfile: str) -> None:
+    with open(outfile, "w") as outfh:
+        writer = csv.writer(outfh, "excel-tab")
+        writer.writerow(["glidein_resourcename", "latitude", "longitude"])
+        for location in locations:
+            writer.writerow(location)
+
+
+def main(argv: Sequence[str] = ()):
+    argv = argv or sys.argv
+
+    if not os.path.exists(RESOURCES_FILE):
+        ret = resources_db.main([argv[0], RESOURCES_FILE])
+        if ret != 0:
+            raise RuntimeError(f"resources_db.main returned {ret}")
+    if not os.path.exists(SITES_FILE):
+        ret = sites_table.main([argv[0], "-o", SITES_FILE])
+        if ret != 0:
+            raise RuntimeError(f"sites_table.main returned {ret}")
+
+    db = open_db()
+    locations = get_locations(db)
+    unknowns = get_unknowns(db)
+    remaining_unknowns: list[tuple[str, str]] = []
+    for unk in unknowns:
+        if unk[0] in MANUAL_LOCATIONS:
+            lat, long = MANUAL_LOCATIONS[unk[0]]
+            locations.append(Location(unk[0], lat, long))
+        else:
+            remaining_unknowns.append(unk)
+
+    write_locations(locations, "locations.tsv")
+
+    if remaining_unknowns:
+        print("*** The following locations could not be mapped ***")
+        print()
+        FMT_STRING = "%-40s %s"
+        print(FMT_STRING % ("GLIDEIN_ResourceName", "GLIDEIN_Site"))
+        print(FMT_STRING % ("--------------------", "------------"))
+        for unk in remaining_unknowns:
+            print(FMT_STRING % unk)
+    else:
+        print("All locations were mapped")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
