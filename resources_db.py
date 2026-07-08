@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# pyright: reportDeprecated=false, reportImplicitStringConcatenation=false, reportOptionalMemberAccess=true, reportUnusedCallResult=false
 """Gets a list of CEs w/ FQDN hosted-ce*"""
 
 import http.client
@@ -25,7 +26,7 @@ def strtobool(a_str: str) -> bool:
     return a_str.lower().strip() in {"y", "yes", "1", "on", "true", "t"}
 
 
-def is_us_fqdn(fqdn):
+def is_us_fqdn(fqdn: str) -> bool:
     # special cases
     if fqdn.endswith(".cancercomputer.com"):
         return False
@@ -36,7 +37,7 @@ def is_us_fqdn(fqdn):
     return tld in US_TLDS
 
 
-def is_hosted_fqdn(fqdn):
+def is_hosted_fqdn(fqdn: str) -> bool:
     return (fqdn.startswith("hosted-ce") or fqdn.startswith("pearc-ce")) and (
         fqdn.endswith(".grid.uchicago.edu") or fqdn.endswith("opensciencegrid.org")
     )
@@ -48,29 +49,40 @@ def get_tree(params: t.Mapping[str, str]):
     return ET.fromstring(result.read())
 
 
-def get_resources_with_fqdns_and_services(resourcegroup):
+def get_resources_with_fqdns_and_services(
+    resourcegroup: ET.Element,
+) -> list[tuple[ET.Element, str, list[ET.Element]]]:
     resources = resourcegroup.findall("./Resources/Resource")
-    return [
-        (res, res.find("./FQDN").text.strip(), res.findall("./Services/Service"))
-        for res in resources
-        if res.find("./FQDN") is not None and res.find("./Services/Service") is not None
-    ]
+
+    # Can't use a list comprehension without angering type checkers.
+    ret: list[tuple[ET.Element, str, list[ET.Element]]] = []
+    for res in resources:
+        fqdn_elem = res.find("./FQDN")
+        services_elems = res.findall("./Services/Service")
+        if fqdn_elem is None:
+            continue
+        text = fqdn_elem.text or ""
+        ret.append((res, text.strip(), services_elems))
+    return ret
 
 
 def safe_find_text(elem: ET.Element, match: str) -> str:
-    try:
-        return safe_elem_text(elem.find(match))
-    except AttributeError:
+    matchelem = elem.find(match)
+    if matchelem:
+        return safe_elem_text(matchelem)
+    else:
         return ""
 
 
-def safe_elem_text(elem: ET.Element) -> str:
-    return elem.text.strip() if hasattr(elem, "text") else ""
+def safe_elem_text(elem: t.Optional[ET.Element]) -> str:
+    if elem is not None and elem.text is not None:
+        return elem.text.strip()
+    else:
+        return ""
 
 
-def create_tables_and_views(db):
-    db.executescript(
-        """
+def create_tables_and_views(db: sqlite3.Connection):
+    db.executescript("""
         DROP TABLE IF EXISTS resourcegroup;
 
         CREATE TABLE resourcegroup
@@ -115,8 +127,7 @@ def create_tables_and_views(db):
             FOREIGN KEY (resource_name)
                 REFERENCES resource (name)
         );
-        """
-    )
+        """)
     add_service_view(db, "ce", "CE", ["hosted", "prod", "us", "tags"])
     add_service_view(db, "submit_node", "Submit Node", ["prod", "us"])
     add_service_view(db, "gridftp", "GridFtp")
@@ -128,7 +139,10 @@ def create_tables_and_views(db):
 
 
 def add_service_view(
-    db, view_name: str, service_name: str, extra_columns: t.List[str] = None
+    db: sqlite3.Connection,
+    view_name: str,
+    service_name: str,
+    extra_columns: t.Optional[list[str]] = None,
 ):
     service_columns = [
         "resource.name",
@@ -156,10 +170,10 @@ WHERE service.name = '{service_name}'
     return db.executescript(script)
 
 
-def parse_and_store_resourcegroup(cursor, resourcegroup):
-    rg_dict = dict()
-    rg_dict["name"] = resourcegroup.find("./GroupName").text.strip()
-    rg_dict["facility"] = resourcegroup.find("./Facility/Name").text.strip()
+def parse_and_store_resourcegroup(cursor: sqlite3.Cursor, resourcegroup: ET.Element):
+    rg_dict: dict[str, t.Union[str, float]] = dict()
+    rg_dict["name"] = safe_find_text(resourcegroup, "./GroupName")
+    rg_dict["facility"] = safe_find_text(resourcegroup, "./Facility/Name")
     # Map XML elements under Site to columns
     # fmt:off
     for colname, elemname in [
@@ -172,7 +186,7 @@ def parse_and_store_resourcegroup(cursor, resourcegroup):
         ("zipcode",         "Zipcode"),
     ]:
     # fmt:on
-        val = safe_find_text(resourcegroup, f"./Site/{elemname}")
+        val: t.Union[str, float] = safe_find_text(resourcegroup, f"./Site/{elemname}")
         try:
             if elemname in {"Latitude", "Longitude"}:
                 val = float(val)
@@ -191,25 +205,28 @@ def parse_and_store_resourcegroup(cursor, resourcegroup):
     return rg_dict
 
 
-def parse_and_store_resource(cursor, fqdn, prod, res, resourcegroup_name, country):
-    name = res.find("./Name").text.strip()
-    active = strtobool(res.find("./Active").text.strip())
+def parse_and_store_resource(
+    cursor: sqlite3.Cursor,
+    fqdn: str,
+    prod: bool,
+    res: ET.Element,
+    resourcegroup_name: str,
+    country: str,
+):
+    name = safe_find_text(res, "./Name")
+    active = strtobool(safe_find_text(res, "./Active"))
     fqdn = fqdn.lower()
     hosted = is_hosted_fqdn(fqdn)
-    us = (
-        country.lower() in WAYS_TO_SPELL_UNITED_STATES
-        if country
-        else is_us_fqdn(fqdn)
-    )
-    description = res.find("./Description").text.strip()
+    us = country.lower() in WAYS_TO_SPELL_UNITED_STATES if country else is_us_fqdn(fqdn)
+    description = safe_find_text(res, "./Description")
     tags = ",".join(
         sorted(safe_elem_text(e).upper() for e in res.findall("./Tags/Tag"))
     )
     wlcg_accounting_name = None
     wlcg_accounting_name_elem = res.find("./WLCGInformation/AccountingName")
     if (
-            wlcg_accounting_name_elem is not None
-            and wlcg_accounting_name_elem.text is not None
+        wlcg_accounting_name_elem is not None
+        and wlcg_accounting_name_elem.text is not None
     ):
         wlcg_accounting_name = wlcg_accounting_name_elem.text.strip()
     cursor.execute(
@@ -231,10 +248,12 @@ def parse_and_store_resource(cursor, fqdn, prod, res, resourcegroup_name, countr
     return name
 
 
-def parse_and_store_services(cursor, resource_name, services):
+def parse_and_store_services(
+    cursor: sqlite3.Cursor, resource_name: str, services: t.Sequence[ET.Element]
+):
     for svc in services:
-        svc_name = svc.find("./Name").text.strip()
-        svc_description = svc.find("./Description").text.strip()
+        svc_name = safe_find_text(svc, "./Name")
+        svc_description = safe_find_text(svc, "./Description")
         cursor.execute(
             "INSERT INTO service (name, resource_name, description) "
             "VALUES (?, ?, ?)",
@@ -242,7 +261,8 @@ def parse_and_store_services(cursor, resource_name, services):
         )
 
 
-def main(argv):
+def main(argv: t.Sequence[str] = ()) -> int:
+    argv = argv or sys.argv
     try:
         dbname = argv[1]
     except IndexError:
@@ -254,8 +274,8 @@ def main(argv):
 
     # Inefficient but the gridtype is a characteristic of the RG, not the
     # resource, so the XML queries would have been more annoying
-    prod_tree = get_tree("gridtype=on&gridtype_1=on")
-    itb_tree = get_tree("gridtype=on&gridtype_2=on")
+    prod_tree = get_tree({"gridtype": "on", "gridtype_1": "on"})
+    itb_tree = get_tree({"gridtype": "on", "gridtype_2": "on"})
 
     cursor = db.cursor()
     for tree, prod in [(prod_tree, True), (itb_tree, False)]:
@@ -264,26 +284,20 @@ def main(argv):
             if not resources:  # skip RGs with no resources
                 continue
 
-            rg_dict = parse_and_store_resourcegroup(
-                cursor,
-                resourcegroup
-            )
-            resourcegroup_name = rg_dict["name"]
-            country = rg_dict["country"]
+            rg_dict = parse_and_store_resourcegroup(cursor, resourcegroup)
+            resourcegroup_name = str(rg_dict["name"])
+            country = str(rg_dict["country"])
 
             for res, fqdn, services in resources:
                 resource_name = parse_and_store_resource(
-                    cursor,
-                    fqdn,
-                    prod,
-                    res,
-                    resourcegroup_name,
-                    country
+                    cursor, fqdn, prod, res, resourcegroup_name, country
                 )
                 parse_and_store_services(cursor, resource_name, services)
 
     db.commit()
 
+    return 0
+
 
 if __name__ == "__main__":
-    main(sys.argv)
+    sys.exit(main())

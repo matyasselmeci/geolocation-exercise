@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# pyright: reportDeprecated=false, reportImplicitStringConcatenation=false, reportInvalidCast=false, reportUnusedCallResult=false
 """
 sites_table
 """
@@ -34,6 +35,14 @@ CONTAINER_CONSTRAINTS = [
 COLUMNS = ["GLIDEIN_ResourceName", "GLIDEIN_Site"]
 
 
+T_Sites_Table = list[tuple[str, ...]]
+
+
+class Args(t.Protocol):
+    poolname: str
+    output: str
+
+
 class Pool(t.NamedTuple):
     """
     cm: The central manager of the pool.
@@ -49,7 +58,7 @@ class Pool(t.NamedTuple):
     """
 
     cm: str
-    factories: t.List[str]
+    factories: list[str]
     container_constraint: str
     min_factory: int
     min_container: int
@@ -73,17 +82,17 @@ POOLS = {
 }
 
 
-def eprint(*args, **kwargs):
+def eprint(*args: object, **kwargs: t.Any) -> None:  # pyright: ignore[reportAny]
     """Convenience for printing a message to stderr"""
     kwargs["file"] = sys.stderr
-    return print(*args, **kwargs)
+    print(*args, **kwargs)  # pyright: ignore[reportAny]
 
 
-def factory_entries(pool: Pool) -> t.List[t.Tuple]:
+def factory_entries(pool: Pool) -> T_Sites_Table:
     """
     Query the factory for pilot entries.
     """
-    entries = set()
+    entries: set[tuple[str, ...]] = set()
     for factory in pool.factories:
         args = ["condor_status", "-pool", factory, "-any"]
         for const in FACTORY_CONSTRAINTS:
@@ -106,7 +115,7 @@ def factory_entries(pool: Pool) -> t.List[t.Tuple]:
     return sorted(entries)
 
 
-def container_pilots(pool: Pool) -> t.List[t.Tuple]:
+def container_pilots(pool: Pool) -> T_Sites_Table:
     """
     Query the pool for container pilots.
     """
@@ -125,7 +134,7 @@ def container_pilots(pool: Pool) -> t.List[t.Tuple]:
     return sorted(new_entries)
 
 
-def get_sites_table(poolname: str) -> t.List[t.Tuple]:
+def get_sites_table(poolname: str) -> T_Sites_Table:
     """
     Get the combined table of factory pilots and container pilots.
     """
@@ -134,7 +143,11 @@ def get_sites_table(poolname: str) -> t.List[t.Tuple]:
     return factory_entries(POOLS[poolname]) + container_pilots(POOLS[poolname])
 
 
-def write_sites_table(sites_table, output_fh, dialect="excel"):
+def write_sites_table(
+    sites_table: T_Sites_Table,
+    output_fh: t.TextIO,
+    dialect: str = "excel",
+):
     """
     Write the sites table to a file in CSV or TSV format
     """
@@ -142,27 +155,25 @@ def write_sites_table(sites_table, output_fh, dialect="excel"):
     writer.writerows(sites_table)
 
 
-def write_sites_db(sites_table, output_db):
+def write_sites_db(sites_table: T_Sites_Table, output_db: sqlite3.Connection):
     """
     Write the sites table to a file in SQLite3 format
     """
     cursor = output_db.cursor()
-    cursor.executescript(
-        """
+    cursor.executescript("""
         DROP TABLE IF EXISTS sites_table;
         CREATE TABLE sites_table
         (
             glidein_resourcename TEXT,
             glidein_site         TEXT
         );
-        """
-    )
+        """)
     for row in sites_table:
         cursor.execute("INSERT INTO sites_table VALUES (?, ?)", (row[0], row[1]))
     output_db.commit()
 
 
-def get_args(argv):
+def get_args(argv: t.Sequence[str]):
     """Parse and validate arguments"""
     parser = ArgumentParser()
     parser.add_argument(
@@ -189,7 +200,7 @@ def get_args(argv):
     )
 
     parser.set_defaults(poolname="production", output="")
-    args = parser.parse_args(argv[1:])
+    args = t.cast(Args, parser.parse_args(argv[1:]))
     if not args.output:
         if args.poolname == "itb":
             args.output = "sites-table-itb.csv"
@@ -198,7 +209,7 @@ def get_args(argv):
     return args
 
 
-def main(argv=None):
+def main(argv: t.Sequence[str] = ()):
     args = get_args(argv or sys.argv)
     try:
         sites_table = get_sites_table(args.poolname)
@@ -206,10 +217,13 @@ def main(argv=None):
         eprint("Unable to invoke condor tools:", err)
         return 127
     except sp.CalledProcessError as err:
-        if isinstance(err.cmd, list):
-            cmd = "  ".join(shlex.quote(it) for it in err.cmd)
+        if isinstance(err.cmd, list):  # pyright: ignore[reportAny]
+            cmd = "  ".join(
+                shlex.quote(it)  # pyright: ignore[reportUnknownArgumentType]
+                for it in err.cmd  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            )
         else:
-            cmd = err.cmd
+            cmd = err.cmd  # pyright: ignore[reportAny]
         eprint("Unable to get part of sites table:")
         eprint("exit code %d from command: %s" % (err.returncode, cmd))
         return 1
