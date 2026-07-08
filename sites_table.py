@@ -2,6 +2,12 @@
 # pyright: reportDeprecated=false, reportImplicitStringConcatenation=false, reportInvalidCast=false, reportUnusedCallResult=false
 """
 sites_table
+
+Get a table of GLIDEIN_ResourceName and GLIDEIN_Site from the OSPool Factory
+and Collector. Writes to a CSV file by default, but can be specified to
+write to a TSV or SQLite file.
+
+Adapted from get_sites_table.py from the PelicanPlatform/ci-testing repo.
 """
 
 import csv

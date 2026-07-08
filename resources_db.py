@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 # pyright: reportDeprecated=false, reportImplicitStringConcatenation=false, reportOptionalMemberAccess=true, reportUnusedCallResult=false
-"""Gets a list of CEs w/ FQDN hosted-ce*"""
+"""
+resources_db
+
+Queries Topology for resource information and writes the results to a SQLite
+file.
+
+Adapted from resources-to-db in matyaasselmeci/cestats (which was written
+to generate stats on hosted CEs serving US resources).
+"""
 
 import http.client
 import sqlite3
