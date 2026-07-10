@@ -30,6 +30,10 @@ WAYS_TO_SPELL_UNITED_STATES = {
 }
 
 
+class ResourceError(Exception):
+    pass
+
+
 def strtobool(a_str: str) -> bool:
     return a_str.lower().strip() in {"y", "yes", "1", "on", "true", "t"}
 
@@ -201,15 +205,18 @@ def parse_and_store_resourcegroup(cursor: sqlite3.Cursor, resourcegroup: ET.Elem
         except ValueError:
             pass
         rg_dict[colname] = val
-    # fmt:off
-    cursor.execute(
-        "INSERT INTO resourcegroup "
-        "( name,  facility,  addressline1,  city,  country,  latitude,  longitude,  state,  zipcode) "
-        "VALUES "
-        "(:name, :facility, :addressline1, :city, :country, :latitude, :longitude, :state, :zipcode)",
-        rg_dict,
-    )
-    # fmt:on
+
+    try:
+        cursor.execute(
+            "INSERT INTO resourcegroup "
+            "( name,  facility,  addressline1,  city,  country,  latitude,  longitude,  state,  zipcode) "
+            "VALUES "
+            "(:name, :facility, :addressline1, :city, :country, :latitude, :longitude, :state, :zipcode)",
+            rg_dict,
+        )
+    except sqlite3.IntegrityError as err:
+        raise ResourceError("Integrity error while attempting to insert ResourceGroup %r: %s" % (rg_dict, err))
+
     return rg_dict
 
 
