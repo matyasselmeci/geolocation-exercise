@@ -18,17 +18,6 @@ import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-US_TLDS = {"net", "gov", "edu", "org", "com"}
-WAYS_TO_SPELL_UNITED_STATES = {
-    "united states",
-    "us",
-    "usa",
-    "united states of america",
-    "u.s.a",
-    "puerto rico",
-    "unites states",
-}
-
 
 class ResourceError(Exception):
     pass
@@ -36,23 +25,6 @@ class ResourceError(Exception):
 
 def strtobool(a_str: str) -> bool:
     return a_str.lower().strip() in {"y", "yes", "1", "on", "true", "t"}
-
-
-def is_us_fqdn(fqdn: str) -> bool:
-    # special cases
-    if fqdn.endswith(".cancercomputer.com"):
-        return False
-    if fqdn.endswith(".slateci.io") or fqdn.endswith("chtc.io"):
-        return True
-
-    tld = fqdn.split(".")[-1]
-    return tld in US_TLDS
-
-
-def is_hosted_fqdn(fqdn: str) -> bool:
-    return (fqdn.startswith("hosted-ce") or fqdn.startswith("pearc-ce")) and (
-        fqdn.endswith(".grid.uchicago.edu") or fqdn.endswith("opensciencegrid.org")
-    )
 
 
 def get_tree(params: t.Mapping[str, str]):
@@ -118,9 +90,7 @@ def create_tables_and_views(db: sqlite3.Connection):
             name                 TEXT PRIMARY KEY,
             active               INTEGER,
             fqdn                 TEXT,
-            hosted               INTEGER,
             prod                 INTEGER,
-            us                   INTEGER,
             resourcegroup        TEXT,
             description          TEXT,
             wlcg_accounting_name TEXT,
@@ -141,8 +111,8 @@ def create_tables_and_views(db: sqlite3.Connection):
                 REFERENCES resource (name)
         );
         """)
-    add_service_view(db, "ce", "CE", ["hosted", "prod", "us", "tags"])
-    add_service_view(db, "submit_node", "Submit Node", ["prod", "us"])
+    add_service_view(db, "ce", "CE", ["prod", "tags"])
+    add_service_view(db, "submit_node", "Submit Node", ["prod"])
     add_service_view(db, "gridftp", "GridFtp")
     add_service_view(db, "xcache", "XRootD cache server")
     add_service_view(db, "xorigin", "XRootD origin server")
@@ -235,7 +205,6 @@ def parse_and_store_resource(
     prod: bool,
     res: ET.Element,
     resourcegroup_name: str,
-    country: str,
 ) -> dict[str, t.Any]:
     res_dict: dict[str, t.Any] = {}
     res_dict["name"] = safe_find_text(res, "./Name")
@@ -243,10 +212,6 @@ def parse_and_store_resource(
         return {}  # name is required
     res_dict["active"] = strtobool(safe_find_text(res, "./Active"))
     res_dict["fqdn"] = fqdn.lower()
-    res_dict["hosted"] = is_hosted_fqdn(fqdn)
-    res_dict["us"] = (
-        country.lower() in WAYS_TO_SPELL_UNITED_STATES if country else is_us_fqdn(fqdn)
-    )
     res_dict["description"] = safe_find_text(res, "./Description")
     res_dict["tags"] = ",".join(
         sorted(safe_elem_text(e).upper() for e in res.findall("./Tags/Tag"))
@@ -265,9 +230,9 @@ def parse_and_store_resource(
         # fmt:off
         cursor.execute(
             "INSERT INTO resource "
-            "( name,  active,  fqdn,  hosted,  prod,  us,  wlcg_accounting_name,  resourcegroup,  description,  tags) "
+            "( name,  active,  fqdn,  prod,  wlcg_accounting_name,  resourcegroup,  description,  tags) "
             "VALUES "
-            "(:name, :active, :fqdn, :hosted, :prod, :us, :wlcg_accounting_name, :resourcegroup, :description, :tags)",
+            "(:name, :active, :fqdn, :prod, :wlcg_accounting_name, :resourcegroup, :description, :tags)",
             res_dict
         )
         # fmt:on
@@ -317,11 +282,14 @@ def main(argv: t.Sequence[str] = ()) -> int:
             if not rg_dict:  # skip rg's that don't have required attributes
                 continue
             resourcegroup_name = str(rg_dict["name"])
-            country = str(rg_dict["country"])
 
             for res, fqdn, services in resources:
                 res_dict = parse_and_store_resource(
-                    cursor, fqdn, prod, res, resourcegroup_name, country
+                    cursor,
+                    fqdn,
+                    prod,
+                    res,
+                    resourcegroup_name,
                 )
                 if not res_dict:  # skip resources that couldn't be added to the DB
                     continue
