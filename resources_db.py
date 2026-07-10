@@ -183,9 +183,14 @@ WHERE service.name = '{service_name}'
     return db.executescript(script)
 
 
-def parse_and_store_resourcegroup(cursor: sqlite3.Cursor, resourcegroup: ET.Element):
+def parse_and_store_resourcegroup(
+    cursor: sqlite3.Cursor, resourcegroup: ET.Element
+) -> dict[str, t.Union[str, float]]:
     rg_dict: dict[str, t.Union[str, float]] = dict()
     rg_dict["name"] = safe_find_text(resourcegroup, "./GroupName")
+    if not rg_dict["name"]:
+        # name is required
+        return {}
     rg_dict["facility"] = safe_find_text(resourcegroup, "./Facility/Name")
     # Map XML elements under Site to columns
     # fmt:off
@@ -208,6 +213,7 @@ def parse_and_store_resourcegroup(cursor: sqlite3.Cursor, resourcegroup: ET.Elem
         rg_dict[colname] = val
 
     try:
+        # fmt:off
         cursor.execute(
             "INSERT INTO resourcegroup "
             "( name,  facility,  addressline1,  city,  country,  latitude,  longitude,  state,  zipcode) "
@@ -215,8 +221,10 @@ def parse_and_store_resourcegroup(cursor: sqlite3.Cursor, resourcegroup: ET.Elem
             "(:name, :facility, :addressline1, :city, :country, :latitude, :longitude, :state, :zipcode)",
             rg_dict,
         )
+        # fmt:on
     except sqlite3.IntegrityError as err:
-        raise ResourceError("Integrity error while attempting to insert ResourceGroup %r: %s" % (rg_dict, err))
+        print("Could not insert ResourceGroup %r: %s" % (rg_dict, err), file=sys.stderr)
+        return {}
 
     return rg_dict
 
@@ -228,40 +236,45 @@ def parse_and_store_resource(
     res: ET.Element,
     resourcegroup_name: str,
     country: str,
-):
-    name = safe_find_text(res, "./Name")
-    active = strtobool(safe_find_text(res, "./Active"))
-    fqdn = fqdn.lower()
-    hosted = is_hosted_fqdn(fqdn)
-    us = country.lower() in WAYS_TO_SPELL_UNITED_STATES if country else is_us_fqdn(fqdn)
-    description = safe_find_text(res, "./Description")
-    tags = ",".join(
+) -> dict[str, t.Any]:
+    res_dict: dict[str, t.Any] = {}
+    res_dict["name"] = safe_find_text(res, "./Name")
+    if not res_dict["name"]:
+        return {}  # name is required
+    res_dict["active"] = strtobool(safe_find_text(res, "./Active"))
+    res_dict["fqdn"] = fqdn.lower()
+    res_dict["hosted"] = is_hosted_fqdn(fqdn)
+    res_dict["us"] = (
+        country.lower() in WAYS_TO_SPELL_UNITED_STATES if country else is_us_fqdn(fqdn)
+    )
+    res_dict["description"] = safe_find_text(res, "./Description")
+    res_dict["tags"] = ",".join(
         sorted(safe_elem_text(e).upper() for e in res.findall("./Tags/Tag"))
     )
-    wlcg_accounting_name = None
+    res_dict["wlcg_accounting_name"] = None
     wlcg_accounting_name_elem = res.find("./WLCGInformation/AccountingName")
     if (
         wlcg_accounting_name_elem is not None
         and wlcg_accounting_name_elem.text is not None
     ):
-        wlcg_accounting_name = wlcg_accounting_name_elem.text.strip()
-    cursor.execute(
-        "INSERT INTO resource (name, active, fqdn, hosted, prod, us, wlcg_accounting_name, resourcegroup, description, tags) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            name,
-            active,
-            fqdn,
-            hosted,
-            prod,
-            us,
-            wlcg_accounting_name,
-            resourcegroup_name,
-            description,
-            tags,
-        ),
-    )
-    return name
+        res_dict["wlcg_accounting_name"] = wlcg_accounting_name_elem.text.strip()
+    res_dict["prod"] = prod
+    res_dict["resourcegroup"] = resourcegroup_name
+
+    try:
+        # fmt:off
+        cursor.execute(
+            "INSERT INTO resource "
+            "( name,  active,  fqdn,  hosted,  prod,  us,  wlcg_accounting_name,  resourcegroup,  description,  tags) "
+            "VALUES "
+            "(:name, :active, :fqdn, :hosted, :prod, :us, :wlcg_accounting_name, :resourcegroup, :description, :tags)",
+            res_dict
+        )
+        # fmt:on
+    except sqlite3.IntegrityError as err:
+        print("Could not insert Resource %r: %s" % (res_dict, err), file=sys.stderr)
+        return {}
+    return res_dict
 
 
 def parse_and_store_services(
@@ -301,13 +314,18 @@ def main(argv: t.Sequence[str] = ()) -> int:
                 continue
 
             rg_dict = parse_and_store_resourcegroup(cursor, resourcegroup)
+            if not rg_dict:  # skip rg's that don't have required attributes
+                continue
             resourcegroup_name = str(rg_dict["name"])
             country = str(rg_dict["country"])
 
             for res, fqdn, services in resources:
-                resource_name = parse_and_store_resource(
+                res_dict = parse_and_store_resource(
                     cursor, fqdn, prod, res, resourcegroup_name, country
                 )
+                if not res_dict:  # skip resources that couldn't be added to the DB
+                    continue
+                resource_name = res_dict["name"]
                 parse_and_store_services(cursor, resource_name, services)
 
     db.commit()

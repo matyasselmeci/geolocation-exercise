@@ -142,7 +142,7 @@ def main(argv: Sequence[str] = ()):
     write_locations(locations, "locations.tsv")
 
     if remaining_unknowns:
-        print("*** The following locations could not be mapped ***")
+        print("*** The following %d locations could not be mapped ***" % len(remaining_unknowns))
         print()
         FMT_STRING = "%-40s %s"
         print(FMT_STRING % ("GLIDEIN_ResourceName", "GLIDEIN_Site"))
