@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # pyright: reportUnusedCallResult=false
 
+import argparse
 import csv
 import os
 import sqlite3
@@ -103,14 +104,26 @@ def write_locations(locations: list[Location], outfile: str) -> None:
             writer.writerow(location)
 
 
+def get_parser():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help=f"Get fresh data, even if {RESOURCES_FILE} or {SITES_FILE} exists",
+    )
+    return parser
+
+
 def main(argv: Sequence[str] = ()):
     argv = argv or sys.argv
+    args = get_parser().parse_args(argv[1:])
+    clean = t.cast(bool, args.clean)
 
-    if not os.path.exists(RESOURCES_FILE):
+    if not os.path.exists(RESOURCES_FILE) or clean:
         ret = resources_db.main([argv[0], RESOURCES_FILE])
         if ret != 0:
             raise RuntimeError(f"resources_db.main returned {ret}")
-    if not os.path.exists(SITES_FILE):
+    if not os.path.exists(SITES_FILE) or clean:
         ret = sites_table.main([argv[0], "-o", SITES_FILE])
         if ret != 0:
             raise RuntimeError(f"sites_table.main returned {ret}")
