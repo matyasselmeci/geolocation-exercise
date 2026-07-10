@@ -102,6 +102,7 @@ def write_locations(locations: list[Location], outfile: str) -> None:
         writer.writerow(["glidein_resourcename", "latitude", "longitude"])
         for location in locations:
             writer.writerow(location)
+    print(len(locations), "locations written")
 
 
 def get_parser():
@@ -142,7 +143,10 @@ def main(argv: Sequence[str] = ()):
     write_locations(locations, "locations.tsv")
 
     if remaining_unknowns:
-        print("*** The following %d locations could not be mapped ***" % len(remaining_unknowns))
+        print(
+            "*** The following %d locations could not be mapped ***"
+            % len(remaining_unknowns)
+        )
         print()
         FMT_STRING = "%-40s %s"
         print(FMT_STRING % ("GLIDEIN_ResourceName", "GLIDEIN_Site"))
