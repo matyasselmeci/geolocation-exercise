@@ -30,16 +30,19 @@ then
     # It's not in the environment, get it from the machine ad
     MachineAd=${_CONDOR_MACHINE_AD:-.machine.ad}
     test -f "$MachineAd" || fail 3 "Machine Ad file '$MachineAd' not found"
-    GLIDEIN_ResourceName=$(awk -F' = ' '/^GLIDEIN_ResourceName / { print $2 }' "$MachineAd" | tr -d '"')
+    GLIDEIN_ResourceName=$(awk -F' = ' '/^GLIDEIN_ResourceName / { print $2 }' "$MachineAd" | tr -d "'\"")
 fi
 test -n "$GLIDEIN_ResourceName" || fail 4 "Cannot determine GLIDEIN_ResourceName"
 
-# Check if it's got a "/" (that would mess up our awk expression)
-echo "$GLIDEIN_ResourceName" | grep -Fq '/' && fail 5 "GLIDEIN_ResourceName contains invalid character '/'"
-
 test -f "$Datafile" || fail 6 "Data file '$Datafile' not found"
 
-LatLong=$(awk -F'\t' '/^'"$GLIDEIN_ResourceName"'\t/ { print $2", "$3 }' "$Datafile")
+# Look up the resource name in the data file and print just the lat/long.
+# Use case-insensitive comparison.
+LatLong=$(awk -F'\t' \
+              -v GLIDEIN_ResourceName="$GLIDEIN_ResourceName" \
+              'tolower($1) == tolower(GLIDEIN_ResourceName) { print $2", "$3; exit }' \
+              "$Datafile"
+)
 test -n "$LatLong" || fail 7 "$GLIDEIN_ResourceName not found in data file"
 
 echo "$LatLong"
