@@ -80,7 +80,8 @@ def get_resources_with_fqdns_and_services(
 
 def safe_find_text(elem: ET.Element, match: str) -> str:
     matchelem = elem.find(match)
-    if matchelem:
+    if matchelem is not None:
+        # ^^ must test for None - matchelem is false-ish if it has no children
         return safe_elem_text(matchelem)
     else:
         return ""
