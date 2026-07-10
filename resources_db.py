@@ -325,8 +325,11 @@ def main(argv: t.Sequence[str] = ()) -> int:
                 )
                 if not res_dict:  # skip resources that couldn't be added to the DB
                     continue
-                resource_name = res_dict["name"]
-                parse_and_store_services(cursor, resource_name, services)
+                parse_and_store_services(
+                    cursor,
+                    str(res_dict["name"]),  # pyright: ignore[reportAny]
+                    services,
+                )
 
     db.commit()
 
