@@ -60,23 +60,64 @@ def open_db() -> sqlite3.Connection:
     return conn
 
 
-def get_locations(conn: sqlite3.Connection) -> list[Location]:
+def get_ce_locations(conn: sqlite3.Connection) -> dict[str, Location]:
     """
-    Return GLIDEIN_ResourceName, latitude, and longitude for the locations
-    whose name matches a resource registered in Topology.
+    Return GLIDEIN_ResourceName, Latitude, and Longitude for the CEs in the
+    factory that match a CE registered in Topology.
+
+    The factory attribute GLIDEIN_ResourceName is compared against the
+    Topology Resource Name, and the factory GLIDEIN_Site is compared against
+    the Topology ResourceGroup GroupName; if either pairs of strings match,
+    case-insensitively, then they are assumed to refer to the same CE.
     """
+    result: dict[str, Location] = {}
     rows: list[tuple[str, float, float]] = conn.execute("""
         SELECT DISTINCT glidein_resourcename, rg.latitude, rg.longitude
-        FROM res.resource AS resource
+        FROM res.ce AS ce
         INNER JOIN st.sites_table AS sites_table
-        ON (lower(glidein_resourcename) = lower(resource.name)
-        OR lower(glidein_site) = lower(resource.resourcegroup))
+        ON (lower(glidein_resourcename) = lower(ce.name)
+        OR lower(glidein_site) = lower(ce.resourcegroup))
         INNER JOIN res.resourcegroup AS rg
-        ON resource.resourcegroup = rg.name;
+        ON ce.resourcegroup = rg.name;
     """).fetchall()
-    result: list[Location] = []
     for row in rows:
-        result.append(Location(*row))
+        key = row[0].lower()
+        result[key] = Location(*row)
+    return result
+
+
+def get_ep_locations(conn: sqlite3.Connection) -> dict[str, Location]:
+    """
+    Return the Topology Resource Name, Latitude, and Longitude for all the
+    EPs (Resources that have a Service with a Service Type "Execution Endpoint")
+    in Topology.
+
+    It is assumed that the Topology Resource Name matches the GLIDEIN_ResourceName
+    of a container EP in the OSPool, but unlike with CEs, we can't actually
+    check.
+    """
+    result: dict[str, Location] = {}
+    rows: list[tuple[str, float, float]] = conn.execute("""
+        SELECT DISTINCT ep.name, rg.latitude, rg.longitude
+        FROM res.ep AS ep
+        INNER JOIN res.resourcegroup AS rg
+        ON ep.resourcegroup = rg.name;
+    """).fetchall()
+    for row in rows:
+        key = row[0].lower()
+        result[key] = Location(*row)
+    return result
+
+
+def get_locations(conn: sqlite3.Connection) -> list[Location]:
+    """
+    Return GLIDEIN_ResourceName, latitude, and longitude for the CEs and EPs
+    registered in Topology, as a list, removing duplicates.
+    """
+    result: list[Location] = []
+    tmp: dict[str, Location] = get_ce_locations(conn)
+    tmp.update(get_ep_locations(conn))
+    result = list(tmp.values())
     return result
 
 
@@ -125,7 +166,9 @@ def main(argv: Sequence[str] = ()):
         if ret != 0:
             raise RuntimeError(f"resources_db.main returned {ret}")
     if not os.path.exists(SITES_FILE) or clean:
-        ret = sites_table.main([argv[0], "-o", SITES_FILE])
+        ret = sites_table.main([argv[0], "-o", SITES_FILE, "-no-container", "-downed"])
+        # ^^ -no-container because we look up containers from topology only;
+        #    -downed to include resources in downtime
         if ret != 0:
             raise RuntimeError(f"sites_table.main returned {ret}")
 

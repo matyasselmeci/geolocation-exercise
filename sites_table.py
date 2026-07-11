@@ -20,7 +20,6 @@ from argparse import ArgumentParser
 
 FACTORY_CONSTRAINTS = [
     'MyType=="glidefactory"',
-    "!GLIDEIN_In_Downtime",
     "!isUndefined(GLIDEIN_ResourceName)",
     "!isUndefined(GLIDEIN_Site)",
     (
@@ -47,6 +46,8 @@ T_Sites_Table = list[tuple[str, ...]]
 class Args(t.Protocol):
     poolname: str
     output: str
+    container: bool
+    downed: bool
 
 
 class Pool(t.NamedTuple):
@@ -94,15 +95,20 @@ def eprint(*args: object, **kwargs: t.Any) -> None:  # pyright: ignore[reportAny
     print(*args, **kwargs)  # pyright: ignore[reportAny]
 
 
-def factory_entries(pool: Pool) -> T_Sites_Table:
+def factory_entries(pool: Pool, downed: bool = False) -> T_Sites_Table:
     """
     Query the factory for pilot entries.
+
+    pool: Which pool to query the factories of
+    downed: Include resources even if they are in downtime
     """
     entries: set[tuple[str, ...]] = set()
     for factory in pool.factories:
         args = ["condor_status", "-pool", factory, "-any"]
         for const in FACTORY_CONSTRAINTS:
             args += ["-const", const]
+        if not downed:
+            args += ["-const", "!GLIDEIN_In_Downtime"]
         args += ["-af:t"] + COLUMNS
         ret = sp.run(args, encoding="latin-1", stdout=sp.PIPE)
         if ret.returncode != 0:
@@ -140,13 +146,18 @@ def container_pilots(pool: Pool) -> T_Sites_Table:
     return sorted(new_entries)
 
 
-def get_sites_table(poolname: str) -> T_Sites_Table:
+def get_sites_table(
+    poolname: str, container: bool = True, downed: bool = False
+) -> T_Sites_Table:
     """
-    Get the combined table of factory pilots and container pilots.
+    Get the combined table of factory pilots and (optionally) container pilots.
     """
     if poolname not in POOLS:
         raise ValueError(f"Invalid pool {poolname}")
-    return factory_entries(POOLS[poolname]) + container_pilots(POOLS[poolname])
+    result = factory_entries(POOLS[poolname], downed=downed)
+    if container:
+        result += container_pilots(POOLS[poolname])
+    return result
 
 
 def write_sites_table(
@@ -197,6 +208,18 @@ def get_args(argv: t.Sequence[str]):
         help="Query the ITB pool",
     )
     parser.add_argument(
+        "-no-container",
+        action="store_false",
+        dest="container",
+        help="Do not include container pilots in the table",
+    )
+    parser.add_argument(
+        "-downed",
+        action="store_true",
+        dest="downed",
+        help="Include resources even if they are in downtime",
+    )
+    parser.add_argument(
         "-output",
         help="Output file name.  If ending with .tsv or .tab, it will be written in "
         "TSV format.  If ending .sqlite, .sqlite3, or .db, it will be written in "
@@ -205,7 +228,7 @@ def get_args(argv: t.Sequence[str]):
         "Use '-' for stdout.",
     )
 
-    parser.set_defaults(poolname="production", output="")
+    parser.set_defaults(poolname="production", output="", container=True, downed=False)
     args = t.cast(Args, parser.parse_args(argv[1:]))
     if not args.output:
         if args.poolname == "itb":
@@ -218,7 +241,7 @@ def get_args(argv: t.Sequence[str]):
 def main(argv: t.Sequence[str] = ()):
     args = get_args(argv or sys.argv)
     try:
-        sites_table = get_sites_table(args.poolname)
+        sites_table = get_sites_table(args.poolname, args.container, args.downed)
     except FileNotFoundError as err:
         eprint("Unable to invoke condor tools:", err)
         return 127
