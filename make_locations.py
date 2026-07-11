@@ -143,7 +143,7 @@ def write_locations(locations: list[Location], outfile: str) -> None:
         writer.writerow(["glidein_resourcename", "latitude", "longitude"])
         for location in locations:
             writer.writerow(location)
-    print(len(locations), "locations written")
+    print(len(locations), "locations were written to", outfile)
 
 
 def get_parser():
@@ -166,7 +166,7 @@ def main(argv: Sequence[str] = ()):
         if ret != 0:
             raise RuntimeError(f"resources_db.main returned {ret}")
     if not os.path.exists(SITES_FILE) or clean:
-        ret = sites_table.main([argv[0], "-o", SITES_FILE, "-no-container", "-downed"])
+        ret = sites_table.main([argv[0], "-o", SITES_FILE, "--no-container", "--downed"])
         # ^^ -no-container because we look up containers from topology only;
         #    -downed to include resources in downtime
         if ret != 0:

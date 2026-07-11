@@ -271,6 +271,7 @@ def main(argv: t.Sequence[str] = ()) -> int:
     prod_tree = get_tree({"gridtype": "on", "gridtype_1": "on"})
     itb_tree = get_tree({"gridtype": "on", "gridtype_2": "on"})
 
+    count = 0
     cursor = db.cursor()
     for tree, prod in [(prod_tree, True), (itb_tree, False)]:
         for resourcegroup in tree.findall("./ResourceGroup"):
@@ -298,8 +299,10 @@ def main(argv: t.Sequence[str] = ()) -> int:
                     str(res_dict["name"]),  # pyright: ignore[reportAny]
                     services,
                 )
+                count += 1
 
     db.commit()
+    print(count, "resources were written to", dbname)
 
     return 0
 

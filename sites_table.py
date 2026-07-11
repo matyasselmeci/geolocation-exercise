@@ -194,33 +194,34 @@ def get_args(argv: t.Sequence[str]):
     """Parse and validate arguments"""
     parser = ArgumentParser()
     parser.add_argument(
-        "-production",
+        "--production",
         action="store_const",
         const="production",
         dest="poolname",
         help="Query the production pool",
     )
     parser.add_argument(
-        "-itb",
+        "--itb",
         action="store_const",
         const="itb",
         dest="poolname",
         help="Query the ITB pool",
     )
     parser.add_argument(
-        "-no-container",
+        "--no-container",
         action="store_false",
         dest="container",
         help="Do not include container pilots in the table",
     )
     parser.add_argument(
-        "-downed",
+        "--downed",
         action="store_true",
         dest="downed",
         help="Include resources even if they are in downtime",
     )
     parser.add_argument(
-        "-output",
+        "--output",
+        "-o",
         help="Output file name.  If ending with .tsv or .tab, it will be written in "
         "TSV format.  If ending .sqlite, .sqlite3, or .db, it will be written in "
         "SQLite format.  Otherwise, it will be written in CSV format."
@@ -268,7 +269,7 @@ def main(argv: t.Sequence[str] = ()):
     if extension in {"db", "sqlite", "sqlite3"}:
         output_db = sqlite3.connect(args.output)
         write_sites_db(sites_table, output_db)
-        print("Sites table written to %r" % args.output)
+        print(len(sites_table), "sites were written to", args.output)
     else:
         if args.output == "-":
             output_fh = sys.stdout
@@ -283,7 +284,7 @@ def main(argv: t.Sequence[str] = ()):
         finally:
             if output_fh is not sys.stdout:
                 output_fh.close()
-                print("Sites table written to %r" % args.output)
+                print(len(sites_table), "sites were written to", args.output)
 
     return 0
 
