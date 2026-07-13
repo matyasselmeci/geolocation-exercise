@@ -149,9 +149,15 @@ def write_locations(locations: list[Location], outfile: str) -> None:
 def get_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--clean",
+        "--reuse",
         action="store_true",
-        help=f"Get fresh data, even if {RESOURCES_FILE} or {SITES_FILE} exists",
+        help=f"Reuse existing {RESOURCES_FILE} or {SITES_FILE} if they exist",
+    )
+    parser.add_argument(
+        "--clean",
+        dest="reuse",
+        action="store_false",
+        help=f"Always create new {RESOURCES_FILE} and {SITES_FILE} (the default)",
     )
     return parser
 
@@ -159,13 +165,13 @@ def get_parser():
 def main(argv: Sequence[str] = ()):
     argv = argv or sys.argv
     args = get_parser().parse_args(argv[1:])
-    clean = t.cast(bool, args.clean)
+    reuse = t.cast(bool, args.reuse)
 
-    if not os.path.exists(RESOURCES_FILE) or clean:
+    if not (reuse and os.path.exists(RESOURCES_FILE)):
         ret = resources_db.main([argv[0], RESOURCES_FILE])
         if ret != 0:
             raise RuntimeError(f"resources_db.main returned {ret}")
-    if not os.path.exists(SITES_FILE) or clean:
+    if not (reuse and os.path.exists(SITES_FILE)):
         ret = sites_table.main([argv[0], "-o", SITES_FILE, "--no-container", "--downed"])
         # ^^ -no-container because we look up containers from topology only;
         #    -downed to include resources in downtime
